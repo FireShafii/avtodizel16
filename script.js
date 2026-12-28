@@ -2,6 +2,7 @@
    АВТО ДИЗЕЛЬ — interactions
    - mobile navigation + active section highlighting
    - product / general request modal (prefilled from any CTA)
+   - product detail modal with photo gallery and full specifications
    - 3-step B2B selector with inline validation
    - clean request confirmation with a generated request ID
    ========================================================================== */
@@ -191,6 +192,7 @@
      Product / general request modal
      ---------------------------------------------------------------------- */
   const requestModal = $("#request-modal");
+  const productModal = $("#product-modal");
   const modalPanel = requestModal ? $(".modal__panel", requestModal) : null;
   const modalFormView = $("#modal-form-view");
   const modalSuccessView = $("#modal-success-view");
@@ -212,6 +214,13 @@
     code: "КП / СЧЁТ",
     price: "",
   };
+
+  function syncModalOpenState() {
+    const anyOpen = Boolean(
+      (requestModal && requestModal.open) || (productModal && productModal.open)
+    );
+    document.documentElement.classList.toggle("is-modal-open", anyOpen);
+  }
 
   function clearModalErrors() {
     clearFieldError(modalName, modalNameError);
@@ -239,11 +248,11 @@
     }
   }
 
-  function openRequestModal(trigger) {
+  function openRequestModal(trigger, returnTrigger = null) {
     if (!requestModal || !modalFormView || !modalSuccessView) return;
 
     closeMenu();
-    lastModalTrigger = trigger;
+    lastModalTrigger = returnTrigger || trigger;
 
     modalData = {
       product: trigger.dataset.product || "Коммерческое предложение по агрегатам и запчастям КАМАЗ",
@@ -258,7 +267,12 @@
     }
     if (modalProduct) modalProduct.textContent = modalData.product;
     if (modalProductMeta) {
-      const meta = [modalData.code, modalData.price].filter(Boolean).join(" · ");
+      const meta = [
+        modalData.code,
+        modalData.price ? `Стоимость: ${modalData.price}` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
       modalProductMeta.textContent = meta || "Наличие и цену уточним при запросе";
     }
 
@@ -269,7 +283,7 @@
     if (modalPanel) modalPanel.scrollTop = 0;
 
     if (!requestModal.open) requestModal.showModal();
-    document.documentElement.classList.add("is-modal-open");
+    syncModalOpenState();
 
     window.requestAnimationFrame(() => {
       if (modalName) modalName.focus({ preventScroll: true });
@@ -348,7 +362,7 @@
     });
 
     requestModal.addEventListener("close", () => {
-      document.documentElement.classList.remove("is-modal-open");
+      syncModalOpenState();
       restoreModalFocus();
     });
 
@@ -397,6 +411,209 @@
         });
       });
     }
+  }
+
+  /* ----------------------------------------------------------------------
+     Product detail modal + gallery
+     ---------------------------------------------------------------------- */
+  const productsDataElement = $("#products-data");
+  let products = [];
+  try {
+    products = JSON.parse(productsDataElement?.textContent || "[]");
+  } catch (error) {
+    console.error("Не удалось прочитать данные товаров", error);
+  }
+
+  const productModalPanel = productModal ? $(".modal__panel", productModal) : null;
+  const productModalTitle = $("#product-modal-title");
+  const productModalClar = $("#product-modal-clar");
+  const productModalNum = $("#product-modal-num");
+  const productModalType = $("#product-modal-type");
+  const productModalPrice = $("#product-modal-price");
+  const productModalSpecs = $("#product-modal-specs");
+  const productModalAppl = $("#product-modal-appl");
+  const productModalSource = $("#product-modal-source");
+  const productModalRequest = $("#product-modal-request");
+  const productGalleryMain = $("#product-gallery-main");
+  const productGalleryCounter = $("#product-gallery-counter");
+  const productGalleryThumbs = $("#product-gallery-thumbs");
+  const productGalleryPrev = $("[data-gallery-prev]", productModal || document);
+  const productGalleryNext = $("[data-gallery-next]", productModal || document);
+
+  let currentProduct = null;
+  let galleryIndex = 0;
+  let lastProductTrigger = null;
+
+  function renderProductGallery() {
+    if (!currentProduct || !productGalleryMain) return;
+    const images = currentProduct.images || [];
+    if (!images.length) return;
+
+    galleryIndex = (galleryIndex + images.length) % images.length;
+    productGalleryMain.src = images[galleryIndex];
+    productGalleryMain.alt = `${currentProduct.alt} — фото ${galleryIndex + 1} из ${images.length}`;
+
+    if (productGalleryCounter) {
+      productGalleryCounter.textContent = `${galleryIndex + 1} / ${images.length}`;
+    }
+
+    if (productGalleryThumbs) {
+      productGalleryThumbs.replaceChildren();
+      images.forEach((source, index) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "product-gallery__thumb";
+        button.dataset.galleryIndex = String(index);
+        button.setAttribute("aria-label", `Фото ${index + 1} из ${images.length}`);
+        if (index === galleryIndex) button.setAttribute("aria-current", "true");
+
+        const image = document.createElement("img");
+        image.src = source;
+        image.alt = "";
+        image.loading = "lazy";
+        image.decoding = "async";
+        button.appendChild(image);
+        productGalleryThumbs.appendChild(button);
+      });
+    }
+  }
+
+  function openProductModal(id, trigger) {
+    if (!productModal) return;
+    const product = products.find((item) => item.id === id);
+    if (!product) return;
+
+    currentProduct = product;
+    galleryIndex = 0;
+    lastProductTrigger = trigger || null;
+    closeMenu();
+
+    if (productModalTitle) productModalTitle.textContent = product.title;
+    if (productModalClar) {
+      productModalClar.textContent = product.clarification
+        ? `(${product.clarification})`
+        : "";
+      productModalClar.hidden = !product.clarification;
+    }
+    if (productModalNum) {
+      productModalNum.textContent = `ЛОТ ${product.num} / ${String(products.length).padStart(2, "0")}`;
+    }
+    if (productModalType) productModalType.textContent = product.type;
+    if (productModalPrice) productModalPrice.textContent = product.price;
+    if (productModalAppl) productModalAppl.textContent = product.applicability;
+
+    if (productModalSpecs) {
+      productModalSpecs.replaceChildren();
+      const rows = [
+        ["Артикул", product.article],
+        ["Производитель", product.manufacturer],
+        ["Вес, кг", product.weight],
+        ["Длина, мм", product.length],
+        ["Ширина, мм", product.width],
+        ["Высота, мм", product.height],
+      ];
+      rows.forEach(([label, value]) => {
+        if (!value) return;
+        const row = document.createElement("div");
+        const term = document.createElement("dt");
+        const description = document.createElement("dd");
+        term.textContent = label;
+        description.textContent = value;
+        row.append(term, description);
+        productModalSpecs.appendChild(row);
+      });
+    }
+
+    if (productModalSource) {
+      productModalSource.href = product.source;
+      productModalSource.title = `Опубликовано в MAX ${product.date}`;
+    }
+
+    if (productModalRequest) {
+      productModalRequest.dataset.product =
+        product.title + (product.clarification ? ` (${product.clarification})` : "");
+      productModalRequest.dataset.code = `АРТ. ${product.article}`;
+      productModalRequest.dataset.price = product.price;
+      productModalRequest.dataset.modalTitle = "Запросить счёт / наличие";
+    }
+
+    renderProductGallery();
+    if (!productModal.open) productModal.showModal();
+    syncModalOpenState();
+    if (productModalPanel) productModalPanel.scrollTop = 0;
+
+    window.requestAnimationFrame(() => {
+      if (productModalTitle) productModalTitle.focus({ preventScroll: true });
+    });
+  }
+
+  function stepProductGallery(direction) {
+    if (!currentProduct || !currentProduct.images?.length) return;
+    galleryIndex = (galleryIndex + direction + currentProduct.images.length) % currentProduct.images.length;
+    renderProductGallery();
+  }
+
+  if (productModal) {
+    $$("[data-detail-open]").forEach((trigger) => {
+      trigger.setAttribute("aria-haspopup", "dialog");
+      trigger.setAttribute("aria-controls", "product-modal");
+      trigger.addEventListener("click", (event) => {
+        event.preventDefault();
+        openProductModal(trigger.dataset.detailOpen, trigger);
+      });
+    });
+
+    productGalleryPrev?.addEventListener("click", () => stepProductGallery(-1));
+    productGalleryNext?.addEventListener("click", () => stepProductGallery(1));
+
+    productGalleryThumbs?.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-gallery-index]");
+      if (!button) return;
+      galleryIndex = Number(button.dataset.galleryIndex) || 0;
+      renderProductGallery();
+      window.requestAnimationFrame(() => {
+        const activeThumb = productGalleryThumbs.querySelector('[aria-current="true"]');
+        if (activeThumb) activeThumb.focus({ preventScroll: true });
+      });
+    });
+
+    productModal.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        stepProductGallery(-1);
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        stepProductGallery(1);
+      }
+    });
+
+    productModal.addEventListener("click", (event) => {
+      if (event.target.closest("[data-product-close]")) {
+        productModal.close();
+        return;
+      }
+      if (event.target === productModal) {
+        const rect = productModal.getBoundingClientRect();
+        const outside =
+          event.clientX < rect.left ||
+          event.clientX > rect.right ||
+          event.clientY < rect.top ||
+          event.clientY > rect.bottom;
+        if (outside) productModal.close();
+      }
+    });
+
+    productModal.addEventListener("close", () => {
+      syncModalOpenState();
+      currentProduct = null;
+    });
+
+    productModalRequest?.addEventListener("click", () => {
+      if (!currentProduct) return;
+      const returnTrigger = lastProductTrigger;
+      productModal.close();
+      openRequestModal(productModalRequest, returnTrigger);
+    });
   }
 
   /* ----------------------------------------------------------------------
