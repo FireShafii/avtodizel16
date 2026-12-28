@@ -8,7 +8,7 @@
    через серверную функцию (Cloudflare Worker / Vercel Function).
    ========================================================================== */
 const TELEGRAM_CONFIG = {
-  BOT_TOKEN: '9223033511:AAE9nQOWMRHMdtRZZy01FttV-nfSIQ6LODk',
+  BOT_TOKEN: '9223033511:AAE9nQOWMRHMdtRZZyO1FttV-nfSIQ6LODk',
   CHAT_ID: '7711772887',
 };
 
