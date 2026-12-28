@@ -1,10 +1,21 @@
 /* ==========================================================================
+   АВТО ДИЗЕЛЬ — Telegram-конфигурация (2-й этап)
+   Впишите токен бота (получить у @BotFather) и chat_id менеджера или группы.
+   Пока токен пустой — формы работают в резервном режиме: показывают номер
+   заявки и подтверждение, а сообщение в Telegram не отправляется.
+   ========================================================================== */
+const TELEGRAM_CONFIG = {
+  BOT_TOKEN: '',
+  CHAT_ID: '',
+};
+
+/* ==========================================================================
    АВТО ДИЗЕЛЬ — interactions
    - mobile navigation + active section highlighting
-   - product / general request modal (prefilled from any CTA)
-   - product detail modal with photo gallery and full specifications
-   - 3-step B2B selector with inline validation
-   - clean request confirmation with a generated request ID
+   - catalog: instant search, category / condition filters, "show more" paging
+   - product detail modal with photo gallery, full description and video link
+   - request modal prefilled from any CTA + Telegram delivery
+   - 3-step B2B selector with inline validation + Telegram delivery
    ========================================================================== */
 
 (() => {
@@ -14,6 +25,7 @@
   const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const desktopQuery = window.matchMedia("(min-width: 1260px)");
+  const PLACEHOLDER_IMAGE = "img/catalog/placeholder.svg";
 
   const liveRegion = $("#live-region");
 
@@ -23,6 +35,70 @@
     window.setTimeout(() => {
       liveRegion.textContent = message;
     }, 40);
+  }
+
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, (character) => {
+      const entities = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+      return entities[character] || character;
+    });
+  }
+
+  /* ----------------------------------------------------------------------
+     Telegram delivery (Bot API)
+     ---------------------------------------------------------------------- */
+  function telegramReady() {
+    return Boolean(
+      String(TELEGRAM_CONFIG.BOT_TOKEN || "").trim() &&
+        String(TELEGRAM_CONFIG.CHAT_ID || "").trim()
+    );
+  }
+
+  function buildLeadMessage(fields) {
+    const lines = ["<b>Новая заявка — Авто Дизель</b>"];
+    Object.entries(fields).forEach(([label, value]) => {
+      if (value === undefined || value === null || String(value).trim() === "") return;
+      lines.push(`<b>${escapeHtml(label)}:</b> ${escapeHtml(value)}`);
+    });
+    return lines.join("\n");
+  }
+
+  async function sendLeadToTelegram(fields) {
+    if (!telegramReady()) return { ok: false, reason: "not-configured" };
+
+    try {
+      const response = await fetch(
+        `https://api.telegram.org/bot${TELEGRAM_CONFIG.BOT_TOKEN}/sendMessage`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            chat_id: TELEGRAM_CONFIG.CHAT_ID,
+            text: buildLeadMessage(fields),
+            parse_mode: "HTML",
+            disable_web_page_preview: true,
+          }),
+        }
+      );
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || payload.ok === false) {
+        return { ok: false, reason: payload.description || `HTTP ${response.status}` };
+      }
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  function deliveryNote(result, requestId) {
+    if (result.ok) {
+      return `Заявка № ${requestId} отправлена менеджеру в Telegram — инженер свяжется с вами в течение 15 минут.`;
+    }
+    if (result.reason === "not-configured") {
+      return `Telegram-бот ещё не подключён — заявка № ${requestId} сформирована. Инженер-менеджер свяжется с вами по телефону.`;
+    }
+    console.error("Telegram send failed:", result.reason);
+    return `Не удалось отправить заявку в Telegram — она сформирована под № ${requestId}. Позвоните нам: 8 800 550-85-35 или 8 927 048-07-11.`;
   }
 
   /* ----------------------------------------------------------------------
@@ -136,7 +212,7 @@
   }
 
   /* ----------------------------------------------------------------------
-     Shared helpers: dates, request IDs, validation, text builders
+     Shared helpers: dates, request IDs, validation
      ---------------------------------------------------------------------- */
   function makeRequestId() {
     const now = new Date();
@@ -188,8 +264,22 @@
     return valid;
   }
 
+  // Фото, которое не загрузилось (локальный файл или доп. фото из галереи),
+  // аккуратно заменяем заглушкой.
+  document.addEventListener(
+    "error",
+    (event) => {
+      const target = event.target;
+      if (target instanceof HTMLImageElement && !target.dataset.fallback) {
+        target.dataset.fallback = "1";
+        target.src = PLACEHOLDER_IMAGE;
+      }
+    },
+    true
+  );
+
   /* ----------------------------------------------------------------------
-     Product / general request modal
+     Request modal
      ---------------------------------------------------------------------- */
   const requestModal = $("#request-modal");
   const productModal = $("#product-modal");
@@ -204,11 +294,16 @@
   const modalNameError = $("#modal-name-error");
   const modalPhone = $("#modal-phone");
   const modalPhoneError = $("#modal-phone-error");
+  const modalModel = $("#modal-model");
   const modalComment = $("#modal-comment");
+  const modalSubmit = $("#modal-submit");
   const modalRequestId = $("#modal-request-id");
   const modalSuccessTitle = $("#modal-success-title");
+  const modalSendNote = $("#modal-send-note");
+  const modalSubmitLabel = modalSubmit ? modalSubmit.innerHTML : "";
 
   let lastModalTrigger = null;
+  let modalSending = false;
   let modalData = {
     product: "Коммерческое предложение по агрегатам и запчастям КАМАЗ",
     code: "КП / СЧЁТ",
@@ -227,10 +322,24 @@
     clearFieldError(modalPhone, modalPhoneError);
   }
 
+  function resetModalPayment() {
+    if (!modalForm) return;
+    const defaultPayment = modalForm.querySelector('input[name="modal-payment"][value="Безнал с НДС"]');
+    if (defaultPayment) defaultPayment.checked = true;
+  }
+
   function showModalFormView() {
     if (!modalFormView || !modalSuccessView) return;
     modalFormView.hidden = false;
     modalSuccessView.hidden = true;
+    if (modalSendNote) {
+      modalSendNote.hidden = true;
+      modalSendNote.textContent = "";
+    }
+    if (modalSubmit) {
+      modalSubmit.disabled = false;
+      modalSubmit.innerHTML = modalSubmitLabel;
+    }
     if (modalPanel) modalPanel.scrollTop = 0;
     if (modalName) modalName.focus({ preventScroll: true });
   }
@@ -246,6 +355,12 @@
     } else if (navToggle) {
       navToggle.focus({ preventScroll: true });
     }
+  }
+
+  function requestLeadType(code) {
+    if (code === "ПОДБОР") return "Запрос подбора";
+    if (code === "КП / СЧЁТ") return "Запрос счёта / коммерческого предложения";
+    return "Запрос счёта / наличия по позиции каталога";
   }
 
   function openRequestModal(trigger, returnTrigger = null) {
@@ -277,9 +392,19 @@
     }
 
     if (modalComment) modalComment.value = "";
+    if (modalModel) modalModel.value = "";
+    resetModalPayment();
     clearModalErrors();
     modalFormView.hidden = false;
     modalSuccessView.hidden = true;
+    if (modalSendNote) {
+      modalSendNote.hidden = true;
+      modalSendNote.textContent = "";
+    }
+    if (modalSubmit) {
+      modalSubmit.disabled = false;
+      modalSubmit.innerHTML = modalSubmitLabel;
+    }
     if (modalPanel) modalPanel.scrollTop = 0;
 
     if (!requestModal.open) requestModal.showModal();
@@ -367,8 +492,9 @@
     });
 
     if (modalForm) {
-      modalForm.addEventListener("submit", (event) => {
+      modalForm.addEventListener("submit", async (event) => {
         event.preventDefault();
+        if (modalSending) return;
 
         const nameValid = validateNameField(modalName, modalNameError);
         const phoneValid = validatePhoneField(modalPhone, modalPhoneError);
@@ -383,13 +509,46 @@
         }
 
         const id = makeRequestId();
+        const paymentInput = modalForm.querySelector('input[name="modal-payment"]:checked');
+        const position = [modalData.product, modalData.code].filter(Boolean).join(" · ");
+        const fields = {
+          "Тип заявки": requestLeadType(modalData.code),
+          "Позиция и артикул": position,
+          "Цена": modalData.price || "по запросу",
+          "Модель техники / VIN": modalModel ? modalModel.value.trim() || "не указана" : "не указана",
+          "Форма оплаты": paymentInput ? paymentInput.value : "не указана",
+          "Имя / Организация": modalName.value.trim(),
+          "Телефон": modalPhone.value.trim(),
+          "Комментарий": modalComment ? modalComment.value.trim() : "",
+          "Номер заявки": id,
+        };
+
         if (modalRequestId) modalRequestId.textContent = id;
+        modalSending = true;
+        if (modalSubmit) {
+          modalSubmit.disabled = true;
+          modalSubmit.textContent = "Отправляем…";
+        }
+
+        const result = await sendLeadToTelegram(fields);
+
+        modalSending = false;
+        if (modalSubmit) {
+          modalSubmit.disabled = false;
+          modalSubmit.innerHTML = modalSubmitLabel;
+        }
+
+        const note = deliveryNote(result, id);
+        if (modalSendNote) {
+          modalSendNote.textContent = note;
+          modalSendNote.hidden = false;
+        }
 
         modalFormView.hidden = true;
         modalSuccessView.hidden = false;
         if (modalPanel) modalPanel.scrollTop = 0;
         if (modalSuccessTitle) modalSuccessTitle.focus({ preventScroll: true });
-        announce(`Заявка ${id} принята. Инженер-менеджер подтвердит наличие и направит счёт в течение 15 минут.`);
+        announce(note);
       });
 
       [modalName, modalPhone].forEach((input) => {
@@ -414,16 +573,271 @@
   }
 
   /* ----------------------------------------------------------------------
-     Product detail modal + gallery
+     Catalog: data, search, filters, pagination
      ---------------------------------------------------------------------- */
-  const productsDataElement = $("#products-data");
-  let products = [];
-  try {
-    products = JSON.parse(productsDataElement?.textContent || "[]");
-  } catch (error) {
-    console.error("Не удалось прочитать данные товаров", error);
+  const CATALOG_URL = "data/catalog.json";
+  const PAGE_SIZE = 12;
+
+  const catalogState = {
+    items: [],
+    category: "all",
+    condition: "all",
+    query: "",
+    visible: PAGE_SIZE,
+  };
+  const searchIndex = new Map();
+
+  const catalogGrid = $("#catalog-grid");
+  const catalogSearch = $("#catalog-search-input");
+  const catalogSearchClear = $("#catalog-search-clear");
+  const catalogFound = $("#catalog-found");
+  const catalogStatus = $("#catalog-status");
+  const catalogEmpty = $("#catalog-empty");
+  const catalogMore = $("#catalog-more");
+  const catalogMoreBtn = $("#catalog-more-btn");
+  const catalogAllBtn = $("#catalog-all-btn");
+  const catalogReset = $("#catalog-reset");
+  const categoryChips = $$("[data-category]");
+  const conditionChips = $$("[data-condition]");
+
+  function normalizeText(value) {
+    return String(value || "")
+      .toLowerCase()
+      .replace(/ё/g, "е")
+      .replace(/\s+/g, " ")
+      .trim();
   }
 
+  function itemPriceText(item) {
+    if (item.priceText) return item.priceText;
+    if (typeof item.price === "number" && Number.isFinite(item.price)) {
+      const formatted = new Intl.NumberFormat("ru-RU", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }).format(item.price);
+      return `${formatted} р.`;
+    }
+    return "цена по запросу";
+  }
+
+  function itemHaystack(item) {
+    return normalizeText(
+      [
+        item.title,
+        item.oem,
+        item.manufacturer,
+        item.make,
+        item.model,
+        item.engineMake,
+        item.engineModel,
+        item.detailType,
+        item.partKind,
+        item.eco,
+        item.condition,
+        item.description,
+      ]
+        .filter(Boolean)
+        .join(" ")
+    );
+  }
+
+  function filteredItems() {
+    const tokens = normalizeText(catalogState.query).split(" ").filter(Boolean);
+    return catalogState.items.filter((item) => {
+      if (catalogState.category !== "all" && item.category !== catalogState.category) return false;
+      if (catalogState.condition !== "all" && item.condition !== catalogState.condition) return false;
+      if (!tokens.length) return true;
+      const haystack = searchIndex.get(item.id) || itemHaystack(item);
+      return tokens.every((token) => haystack.includes(token));
+    });
+  }
+
+  function specRow(label, value) {
+    if (!value) return "";
+    return `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`;
+  }
+
+  function cardSpecs(item) {
+    const modelText = [item.make, item.model].filter(Boolean).join(" ");
+    const engineText = [item.engineMake, item.engineModel].filter(Boolean).join(" ");
+    return [
+      specRow("Производитель", item.manufacturer),
+      specRow("Модель техники", modelText),
+      specRow("Тип детали", item.detailType),
+      specRow("Эко-класс", item.eco),
+      specRow("Двигатель", engineText),
+      specRow("Вид запчасти", item.partKind),
+    ]
+      .filter(Boolean)
+      .slice(0, 4)
+      .join("");
+  }
+
+  function cardTemplate(item) {
+    const title = item.title || `Позиция ${item.id}`;
+    const priceText = itemPriceText(item);
+    const condition = item.condition || "Новое";
+    const badgeClass = condition === "Б/у" ? "lot__badge--used" : "lot__badge--new";
+    const image = item.image || PLACEHOLDER_IMAGE;
+    const video = item.videoUrl
+      ? `<a class="lot__video" href="${escapeHtml(item.videoUrl)}" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">▶</span> Видеообзор</a>`
+      : "";
+
+    return `
+      <article class="lot">
+        <div class="lot__media">
+          <button class="lot__media-btn" type="button" data-detail-open="${escapeHtml(item.id)}" aria-haspopup="dialog" aria-controls="product-modal" aria-label="Открыть фото и характеристики: ${escapeHtml(title)}">
+            <img src="${escapeHtml(image)}" alt="${escapeHtml(title)}" loading="lazy" decoding="async">
+          </button>
+          <span class="lot__badge ${badgeClass}">${escapeHtml(condition)}</span>
+        </div>
+        <div class="lot__body">
+          <div class="lot__meta">
+            <span class="lot__code">АРТ. ${escapeHtml(item.oem || "—")}</span>
+            <span class="lot__status"><span class="status-dot" aria-hidden="true"></span>В наличии</span>
+          </div>
+          <h3 class="lot__title"><button class="lot__title-btn" type="button" data-detail-open="${escapeHtml(item.id)}" aria-haspopup="dialog" aria-controls="product-modal">${escapeHtml(title)}</button></h3>
+          <dl class="lot__specs">${cardSpecs(item)}</dl>
+          <div class="lot__prices">
+            <p class="lot__price-line"><span class="lot__price-label">Стоимость:</span> <strong class="lot__price-now">${escapeHtml(priceText)}</strong></p>
+            <p class="lot__price-note">Возможна продажа перечислением с НДС!</p>
+          </div>
+          <div class="lot__actions">
+            <button class="lot__cta" type="button" data-modal-open aria-haspopup="dialog" aria-controls="request-modal" data-product="${escapeHtml(title)}" data-code="АРТ. ${escapeHtml(item.oem || "—")}" data-price="${escapeHtml(priceText)}" data-modal-title="Запросить счёт / наличие">Запросить счёт / наличие <svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></button>
+            ${video}
+          </div>
+        </div>
+      </article>`;
+  }
+
+  function updateCategoryCounts() {
+    const counts = { all: catalogState.items.length };
+    catalogState.items.forEach((item) => {
+      counts[item.category] = (counts[item.category] || 0) + 1;
+    });
+    categoryChips.forEach((chip) => {
+      const counter = $(".filter-chip__count", chip);
+      const count = counts[chip.dataset.category];
+      if (counter && typeof count === "number") counter.textContent = String(count);
+    });
+  }
+
+  function setChipState(chips, key, value) {
+    chips.forEach((chip) => {
+      const active = chip.dataset[key] === value;
+      chip.classList.toggle("is-active", active);
+      chip.setAttribute("aria-pressed", String(active));
+    });
+  }
+
+  function renderCatalog() {
+    if (!catalogGrid) return;
+    const items = filteredItems();
+    const rendered = items.slice(0, Math.min(catalogState.visible, items.length));
+    const remaining = items.length - rendered.length;
+
+    catalogGrid.innerHTML = rendered.map(cardTemplate).join("");
+    if (catalogStatus) catalogStatus.hidden = true;
+    if (catalogEmpty) catalogEmpty.hidden = items.length > 0;
+    if (catalogFound) {
+      catalogFound.textContent = items.length
+        ? `Показано ${rendered.length} из ${items.length} позиций`
+        : "Найдено 0 позиций";
+    }
+    if (catalogMore) catalogMore.hidden = remaining <= 0;
+    if (catalogMoreBtn) {
+      catalogMoreBtn.textContent = `Показать ещё ${Math.min(PAGE_SIZE, remaining)} позиций`;
+    }
+    if (catalogSearchClear) catalogSearchClear.hidden = !catalogState.query;
+  }
+
+  async function loadCatalog() {
+    if (!catalogGrid) return;
+    if (catalogStatus) {
+      catalogStatus.hidden = false;
+      catalogStatus.textContent = "Загружаем каталог…";
+    }
+    try {
+      const response = await fetch(CATALOG_URL, { cache: "no-store" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      if (!Array.isArray(data)) throw new Error("Неожиданный формат каталога");
+      catalogState.items = data;
+      data.forEach((item) => searchIndex.set(item.id, itemHaystack(item)));
+      updateCategoryCounts();
+      renderCatalog();
+    } catch (error) {
+      console.error("Не удалось загрузить каталог", error);
+      if (catalogStatus) {
+        catalogStatus.hidden = false;
+        catalogStatus.textContent =
+          "Не удалось загрузить каталог. Обновите страницу или позвоните: 8 800 550-85-35.";
+      }
+      if (catalogFound) catalogFound.textContent = "Каталог недоступен";
+      if (catalogMore) catalogMore.hidden = true;
+    }
+  }
+
+  if (catalogSearch) {
+    catalogSearch.addEventListener("input", () => {
+      catalogState.query = catalogSearch.value;
+      catalogState.visible = PAGE_SIZE;
+      renderCatalog();
+    });
+  }
+
+  catalogSearchClear?.addEventListener("click", () => {
+    catalogState.query = "";
+    catalogState.visible = PAGE_SIZE;
+    if (catalogSearch) {
+      catalogSearch.value = "";
+      catalogSearch.focus();
+    }
+    renderCatalog();
+  });
+
+  categoryChips.forEach((chip) => {
+    chip.addEventListener("click", () => {
+      catalogState.category = chip.dataset.category || "all";
+      catalogState.visible = PAGE_SIZE;
+      setChipState(categoryChips, "category", catalogState.category);
+      renderCatalog();
+    });
+  });
+
+  conditionChips.forEach((chip) => {
+    chip.addEventListener("click", () => {
+      catalogState.condition = chip.dataset.condition || "all";
+      catalogState.visible = PAGE_SIZE;
+      setChipState(conditionChips, "condition", catalogState.condition);
+      renderCatalog();
+    });
+  });
+
+  catalogMoreBtn?.addEventListener("click", () => {
+    catalogState.visible += PAGE_SIZE;
+    renderCatalog();
+  });
+
+  catalogAllBtn?.addEventListener("click", () => {
+    catalogState.visible = filteredItems().length || PAGE_SIZE;
+    renderCatalog();
+  });
+
+  catalogReset?.addEventListener("click", () => {
+    catalogState.category = "all";
+    catalogState.condition = "all";
+    catalogState.query = "";
+    catalogState.visible = PAGE_SIZE;
+    if (catalogSearch) catalogSearch.value = "";
+    setChipState(categoryChips, "category", "all");
+    setChipState(conditionChips, "condition", "all");
+    renderCatalog();
+  });
+
+  /* ----------------------------------------------------------------------
+     Product detail modal + gallery
+     ---------------------------------------------------------------------- */
   const productModalPanel = productModal ? $(".modal__panel", productModal) : null;
   const productModalTitle = $("#product-modal-title");
   const productModalClar = $("#product-modal-clar");
@@ -431,34 +845,49 @@
   const productModalType = $("#product-modal-type");
   const productModalPrice = $("#product-modal-price");
   const productModalSpecs = $("#product-modal-specs");
-  const productModalAppl = $("#product-modal-appl");
-  const productModalSource = $("#product-modal-source");
+  const productModalDescription = $("#product-modal-description");
   const productModalRequest = $("#product-modal-request");
+  const productModalVideo = $("#product-modal-video");
   const productGalleryMain = $("#product-gallery-main");
   const productGalleryCounter = $("#product-gallery-counter");
   const productGalleryThumbs = $("#product-gallery-thumbs");
   const productGalleryPrev = $("[data-gallery-prev]", productModal || document);
   const productGalleryNext = $("[data-gallery-next]", productModal || document);
+  const productGalleryNav = $$(".product-gallery__nav", productModal || document);
 
   let currentProduct = null;
   let galleryIndex = 0;
   let lastProductTrigger = null;
 
+  function productImages(item) {
+    const images = [];
+    if (item.image) images.push(item.image);
+    (item.gallery || []).forEach((source) => {
+      if (source) images.push(source);
+    });
+    return images.length ? images : [PLACEHOLDER_IMAGE];
+  }
+
   function renderProductGallery() {
     if (!currentProduct || !productGalleryMain) return;
-    const images = currentProduct.images || [];
+    const images = currentProduct.galleryImages || [];
     if (!images.length) return;
 
     galleryIndex = (galleryIndex + images.length) % images.length;
     productGalleryMain.src = images[galleryIndex];
-    productGalleryMain.alt = `${currentProduct.alt} — фото ${galleryIndex + 1} из ${images.length}`;
+    productGalleryMain.alt = `${currentProduct.title} — фото ${galleryIndex + 1} из ${images.length}`;
 
     if (productGalleryCounter) {
       productGalleryCounter.textContent = `${galleryIndex + 1} / ${images.length}`;
     }
 
+    productGalleryNav.forEach((button) => {
+      button.hidden = images.length < 2;
+    });
+
     if (productGalleryThumbs) {
       productGalleryThumbs.replaceChildren();
+      productGalleryThumbs.hidden = images.length < 2;
       images.forEach((source, index) => {
         const button = document.createElement("button");
         button.type = "button";
@@ -480,37 +909,41 @@
 
   function openProductModal(id, trigger) {
     if (!productModal) return;
-    const product = products.find((item) => item.id === id);
+    const product = catalogState.items.find((item) => item.id === id);
     if (!product) return;
 
-    currentProduct = product;
+    currentProduct = { ...product, galleryImages: productImages(product) };
     galleryIndex = 0;
     lastProductTrigger = trigger || null;
     closeMenu();
 
     if (productModalTitle) productModalTitle.textContent = product.title;
     if (productModalClar) {
-      productModalClar.textContent = product.clarification
-        ? `(${product.clarification})`
-        : "";
-      productModalClar.hidden = !product.clarification;
+      const clar = [product.condition, product.manufacturer, [product.make, product.model].filter(Boolean).join(" ")]
+        .filter(Boolean)
+        .join(" · ");
+      productModalClar.textContent = clar;
+      productModalClar.hidden = !clar;
     }
     if (productModalNum) {
-      productModalNum.textContent = `ЛОТ ${product.num} / ${String(products.length).padStart(2, "0")}`;
+      const total = catalogState.items.length;
+      productModalNum.textContent = `ЛОТ ${String(product.num || 0).padStart(2, "0")} / ${String(total).padStart(2, "0")} · АРТ. ${product.oem || "—"}`;
     }
-    if (productModalType) productModalType.textContent = product.type;
-    if (productModalPrice) productModalPrice.textContent = product.price;
-    if (productModalAppl) productModalAppl.textContent = product.applicability;
+    if (productModalType) productModalType.textContent = product.detailType || product.partKind || "ЗАПЧАСТЬ";
+    if (productModalPrice) productModalPrice.textContent = itemPriceText(product);
 
     if (productModalSpecs) {
       productModalSpecs.replaceChildren();
       const rows = [
-        ["Артикул", product.article],
+        ["Артикул OEM", product.oem],
         ["Производитель", product.manufacturer],
-        ["Вес, кг", product.weight],
-        ["Длина, мм", product.length],
-        ["Ширина, мм", product.width],
-        ["Высота, мм", product.height],
+        ["Состояние", product.condition],
+        ["Марка техники", product.make],
+        ["Модель техники", product.model],
+        ["Эко-класс", product.eco],
+        ["Двигатель", [product.engineMake, product.engineModel].filter(Boolean).join(" ")],
+        ["Вид запчасти", product.partKind],
+        ["Тип детали", product.detailType],
       ];
       rows.forEach(([label, value]) => {
         if (!value) return;
@@ -524,16 +957,34 @@
       });
     }
 
-    if (productModalSource) {
-      productModalSource.href = product.source;
-      productModalSource.title = `Опубликовано в MAX ${product.date}`;
+    if (productModalDescription) {
+      productModalDescription.replaceChildren();
+      const lines = String(product.description || "")
+        .split(/\n+/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+      if (!lines.length) lines.push(product.title);
+      lines.forEach((line) => {
+        const paragraph = document.createElement("p");
+        paragraph.textContent = line;
+        productModalDescription.appendChild(paragraph);
+      });
+    }
+
+    if (productModalVideo) {
+      if (product.videoUrl) {
+        productModalVideo.href = product.videoUrl;
+        productModalVideo.hidden = false;
+      } else {
+        productModalVideo.hidden = true;
+        productModalVideo.removeAttribute("href");
+      }
     }
 
     if (productModalRequest) {
-      productModalRequest.dataset.product =
-        product.title + (product.clarification ? ` (${product.clarification})` : "");
-      productModalRequest.dataset.code = `АРТ. ${product.article}`;
-      productModalRequest.dataset.price = product.price;
+      productModalRequest.dataset.product = product.title;
+      productModalRequest.dataset.code = `АРТ. ${product.oem || "—"}`;
+      productModalRequest.dataset.price = itemPriceText(product);
       productModalRequest.dataset.modalTitle = "Запросить счёт / наличие";
     }
 
@@ -548,19 +999,19 @@
   }
 
   function stepProductGallery(direction) {
-    if (!currentProduct || !currentProduct.images?.length) return;
-    galleryIndex = (galleryIndex + direction + currentProduct.images.length) % currentProduct.images.length;
+    if (!currentProduct || (currentProduct.galleryImages || []).length < 2) return;
+    galleryIndex =
+      (galleryIndex + direction + currentProduct.galleryImages.length) %
+      currentProduct.galleryImages.length;
     renderProductGallery();
   }
 
   if (productModal) {
-    $$("[data-detail-open]").forEach((trigger) => {
-      trigger.setAttribute("aria-haspopup", "dialog");
-      trigger.setAttribute("aria-controls", "product-modal");
-      trigger.addEventListener("click", (event) => {
-        event.preventDefault();
-        openProductModal(trigger.dataset.detailOpen, trigger);
-      });
+    document.addEventListener("click", (event) => {
+      const trigger = event.target.closest("[data-detail-open]");
+      if (!trigger) return;
+      event.preventDefault();
+      openProductModal(trigger.dataset.detailOpen, trigger);
     });
 
     productGalleryPrev?.addEventListener("click", () => stepProductGallery(-1));
@@ -629,6 +1080,7 @@
   const calcSuccess = $("#calc-success");
   const calcSuccessTitle = $("#calc-success-title");
   const calcRequestId = $("#calc-request-id");
+  const calcSendNote = $("#calc-send-note");
   const calcTaskError = $("#calc-task-error");
   const calcModel = $("#calc-model");
   const calcModelError = $("#calc-model-error");
@@ -636,8 +1088,10 @@
   const calcNameError = $("#calc-name-error");
   const calcPhone = $("#calc-phone");
   const calcPhoneError = $("#calc-phone-error");
+  const calcSubmitLabel = calcSubmit ? calcSubmit.innerHTML : "";
 
   let currentStep = 1;
+  let calcSending = false;
 
   function clearCalcErrors() {
     if (calcTaskError) calcTaskError.hidden = true;
@@ -647,6 +1101,7 @@
   }
 
   function focusStep(step) {
+    if (!calcForm) return;
     if (step === 1) {
       const checked = calcForm.querySelector('input[name="task"]:checked');
       const first = checked || calcForm.querySelector('input[name="task"]');
@@ -729,11 +1184,15 @@
     setStep(currentStep + 1, true);
   }
 
-  function showCalcSuccess() {
+  function showCalcSuccess(id, result) {
     if (!calcForm || !calcSuccess) return;
 
-    const id = makeRequestId();
+    const note = deliveryNote(result, id);
     if (calcRequestId) calcRequestId.textContent = id;
+    if (calcSendNote) {
+      calcSendNote.textContent = note;
+      calcSendNote.hidden = false;
+    }
 
     calcForm.hidden = true;
     calcSuccess.hidden = false;
@@ -743,7 +1202,7 @@
       bar.classList.remove("is-active");
     });
     if (calcSuccessTitle) calcSuccessTitle.focus({ preventScroll: true });
-    announce(`Заявка ${id} принята. Инженер-менеджер подтвердит наличие и направит счёт в течение 15 минут.`);
+    announce(note);
   }
 
   function resetCalculator(options = {}) {
@@ -753,6 +1212,14 @@
     calcForm.reset();
     calcForm.hidden = false;
     calcSuccess.hidden = true;
+    if (calcSendNote) {
+      calcSendNote.hidden = true;
+      calcSendNote.textContent = "";
+    }
+    if (calcSubmit) {
+      calcSubmit.disabled = false;
+      calcSubmit.innerHTML = calcSubmitLabel;
+    }
     currentStep = 1;
     clearCalcErrors();
     setStep(1, { focus: false });
@@ -769,14 +1236,43 @@
       if (currentStep > 1) setStep(currentStep - 1, true);
     });
 
-    calcForm.addEventListener("submit", (event) => {
+    calcForm.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (currentStep < 3) {
         handleCalcNext();
         return;
       }
+      if (calcSending) return;
       if (!validateCalcStep(3)) return;
-      showCalcSuccess();
+
+      const id = makeRequestId();
+      const taskInput = calcForm.querySelector('input[name="task"]:checked');
+      const paymentInput = calcForm.querySelector('input[name="payment"]:checked');
+      const fields = {
+        "Тип заявки": "Заявка из калькулятора подбора (3 шага)",
+        "Позиция и артикул": taskInput ? taskInput.value : "не выбрана",
+        "Цена": "рассчитает менеджер",
+        "Модель техники / VIN": calcModel ? calcModel.value.trim() || "не указана" : "не указана",
+        "Форма оплаты": paymentInput ? paymentInput.value : "не указана",
+        "Имя / Организация": calcName ? calcName.value.trim() : "",
+        "Телефон": calcPhone ? calcPhone.value.trim() : "",
+        "Номер заявки": id,
+      };
+
+      calcSending = true;
+      if (calcSubmit) {
+        calcSubmit.disabled = true;
+        calcSubmit.textContent = "Отправляем…";
+      }
+
+      const result = await sendLeadToTelegram(fields);
+
+      calcSending = false;
+      if (calcSubmit) {
+        calcSubmit.disabled = false;
+        calcSubmit.innerHTML = calcSubmitLabel;
+      }
+      showCalcSuccess(id, result);
     });
 
     calcForm.addEventListener("change", (event) => {
@@ -837,4 +1333,9 @@
       });
     });
   }
+
+  /* ----------------------------------------------------------------------
+     Boot: load the catalog (149 items from data/catalog.json)
+     ---------------------------------------------------------------------- */
+  loadCatalog();
 })();
