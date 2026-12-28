@@ -1,19 +1,22 @@
 /* ==========================================================================
-   АВТО ДИЗЕЛЬ — Telegram-конфигурация (2-й этап)
+   АВТО ДИЗЕЛЬ — Telegram-конфигурация
    Впишите токен бота (получить у @BotFather) и chat_id менеджера или группы.
    Пока токен пустой — формы работают в резервном режиме: показывают номер
    заявки и подтверждение, а сообщение в Telegram не отправляется.
+   ВАЖНО: статический сайт отдаёт этот файл всем посетителям, поэтому токен
+   виден в исходном коде страницы. Для продакшена лучше проксировать отправку
+   через серверную функцию (Cloudflare Worker / Vercel Function).
    ========================================================================== */
 const TELEGRAM_CONFIG = {
-  BOT_TOKEN: '',
-  CHAT_ID: '',
+  BOT_TOKEN: '9223033511:AAE9nQOWMRHMdtRZZy01FttV-nfSIQ6LODk',
+  CHAT_ID: '7711772887',
 };
 
 /* ==========================================================================
    АВТО ДИЗЕЛЬ — interactions
    - mobile navigation + active section highlighting
    - catalog: instant search, category / condition filters, "show more" paging
-   - product detail modal with photo gallery, full description and video link
+   - product detail modal with photo gallery, full description and inline video
    - request modal prefilled from any CTA + Telegram delivery
    - 3-step B2B selector with inline validation + Telegram delivery
    ========================================================================== */
@@ -44,6 +47,16 @@ const TELEGRAM_CONFIG = {
     });
   }
 
+  async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
   /* ----------------------------------------------------------------------
      Telegram delivery (Bot API)
      ---------------------------------------------------------------------- */
@@ -55,11 +68,18 @@ const TELEGRAM_CONFIG = {
   }
 
   function buildLeadMessage(fields) {
-    const lines = ["<b>Новая заявка — Авто Дизель</b>"];
+    const lines = ["<b>НОВАЯ ЗАЯВКА — АВТО ДИЗЕЛЬ</b>", ""];
     Object.entries(fields).forEach(([label, value]) => {
-      if (value === undefined || value === null || String(value).trim() === "") return;
-      lines.push(`<b>${escapeHtml(label)}:</b> ${escapeHtml(value)}`);
+      if (value === undefined || value === null) return;
+      const text = String(value).trim() || "—";
+      lines.push(`<b>${escapeHtml(label)}:</b> ${escapeHtml(text)}`);
     });
+    const sentAt = new Intl.DateTimeFormat("ru-RU", {
+      dateStyle: "short",
+      timeStyle: "short",
+      timeZone: "Europe/Moscow",
+    }).format(new Date());
+    lines.push("", `<i>Сайт fireshafii.github.io · ${escapeHtml(sentAt)} МСК</i>`);
     return lines.join("\n");
   }
 
@@ -67,7 +87,7 @@ const TELEGRAM_CONFIG = {
     if (!telegramReady()) return { ok: false, reason: "not-configured" };
 
     try {
-      const response = await fetch(
+      const response = await fetchWithTimeout(
         `https://api.telegram.org/bot${TELEGRAM_CONFIG.BOT_TOKEN}/sendMessage`,
         {
           method: "POST",
@@ -78,7 +98,8 @@ const TELEGRAM_CONFIG = {
             parse_mode: "HTML",
             disable_web_page_preview: true,
           }),
-        }
+        },
+        15000
       );
       const payload = await response.json().catch(() => ({}));
       if (!response.ok || payload.ok === false) {
@@ -575,7 +596,7 @@ const TELEGRAM_CONFIG = {
   /* ----------------------------------------------------------------------
      Catalog: data, search, filters, pagination
      ---------------------------------------------------------------------- */
-  const CATALOG_URL = "data/catalog.json";
+  const CATALOG_URL = "./data/catalog.json";
   const PAGE_SIZE = 12;
 
   const catalogState = {
@@ -673,15 +694,335 @@ const TELEGRAM_CONFIG = {
       .join("");
   }
 
+  /* ----------------------------------------------------------------------
+     Inline video reviews (Yandex Disk public API / Google Drive / direct)
+     ---------------------------------------------------------------------- */
+  const YANDEX_DISK_API = "https://cloud-api.yandex.net/v1/disk/public/resources";
+  let videoLoadSeq = 0;
+  let videoCloseSeq = 0;
+
+  function parseVideoUrl(url) {
+    try {
+      return new URL(url, window.location.href);
+    } catch {
+      return null;
+    }
+  }
+
+  function yandexPublicKey(url) {
+    const parsed = parseVideoUrl(url);
+    if (!parsed) return "";
+    if (!/(^|\.)(disk\.yandex\.(ru|com)|yadi\.sk)$/i.test(parsed.hostname)) return "";
+    if (!/^\/i\/[^/]+\/?$/.test(parsed.pathname)) return "";
+    return `${parsed.origin}${parsed.pathname.replace(/\/$/, "")}`;
+  }
+
+  function driveFileId(url) {
+    const parsed = parseVideoUrl(url);
+    if (!parsed || !/(^|\.)drive\.google\.com$/i.test(parsed.hostname)) return "";
+    const match = parsed.pathname.match(/\/file\/d\/([^/]+)/);
+    if (match) return match[1];
+    return parsed.searchParams.get("id") || "";
+  }
+
+  function youtubeVideoId(url) {
+    const parsed = parseVideoUrl(url);
+    if (!parsed) return "";
+    const host = parsed.hostname.replace(/^www\./i, "");
+    if (host === "youtu.be") return parsed.pathname.slice(1).split("/")[0];
+    if (host === "youtube.com" || host === "m.youtube.com" || host === "youtube-nocookie.com") {
+      if (parsed.pathname === "/watch") return parsed.searchParams.get("v") || "";
+      const match = parsed.pathname.match(/^\/(?:embed|shorts)\/([^/]+)/);
+      if (match) return match[1];
+    }
+    return "";
+  }
+
+  function isDirectVideoUrl(url) {
+    const parsed = parseVideoUrl(url);
+    return Boolean(
+      parsed && /\.(mp4|webm|ogv|ogg|mov|m4v)(?:$|[?#])/i.test(parsed.pathname + parsed.search)
+    );
+  }
+
+  function videoFallbackLabel(url) {
+    if (yandexPublicKey(url)) return "Открыть плеер Яндекс.Диска";
+    if (driveFileId(url)) return "Открыть видео в Google Drive";
+    return "Открыть видео в новой вкладке";
+  }
+
+  function videoSourceHint(url) {
+    if (yandexPublicKey(url)) return "Видеообзор · Яндекс.Диск";
+    if (driveFileId(url)) return "Видеообзор · Google Drive";
+    if (youtubeVideoId(url)) return "Видеообзор · YouTube";
+    return "Видеообзор товара";
+  }
+
+  function videoMetaTemplate(url) {
+    return `
+      <div class="video-player__meta">
+        <span class="video-player__hint">${escapeHtml(videoSourceHint(url))}</span>
+        <a class="video-player__fallback" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(videoFallbackLabel(url))} <svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
+      </div>`;
+  }
+
+  function videoToggleTemplate(item) {
+    if (!item.videoUrl) return "";
+    return `<button class="lot__video" type="button" data-video-toggle="${escapeHtml(item.id)}" aria-expanded="false" aria-controls="video-panel-${escapeHtml(item.id)}"><span aria-hidden="true">▶</span> Видеообзор <svg class="icon video-chevron" aria-hidden="true"><use href="#i-chevron"></use></svg></button>`;
+  }
+
+  function videoPanelTemplate(item) {
+    if (!item.videoUrl) return "";
+    return `
+      <div class="video-collapse" id="video-panel-${escapeHtml(item.id)}" data-video-panel data-video-url="${escapeHtml(item.videoUrl)}" data-video-title="${escapeHtml(item.title || "Видеообзор товара")}" hidden>
+        <div class="video-collapse__inner">
+          <div class="video-player" data-video-body></div>
+        </div>
+      </div>`;
+  }
+
+  async function resolveVideoSource(url) {
+    const publicKey = yandexPublicKey(url);
+    if (publicKey) {
+      const apiUrl = `${YANDEX_DISK_API}?public_key=${encodeURIComponent(publicKey)}`;
+      const response = await fetchWithTimeout(
+        apiUrl,
+        { headers: { Accept: "application/json" } },
+        12000
+      );
+      if (!response.ok) throw new Error(`Yandex Disk API HTTP ${response.status}`);
+      const data = await response.json();
+      if (!data || !data.file) throw new Error("Yandex Disk не вернул ссылку на видео");
+      const isVideo = data.media_type === "video" || /^video\//i.test(data.mime_type || "");
+      if (!isVideo) throw new Error("Ссылка Яндекс.Диска не является видео");
+      return { type: "video", src: data.file, poster: data.preview || "" };
+    }
+
+    const driveId = driveFileId(url);
+    if (driveId) {
+      return {
+        type: "iframe",
+        src: `https://drive.google.com/file/d/${encodeURIComponent(driveId)}/preview?autoplay=1`,
+      };
+    }
+
+    const youtubeId = youtubeVideoId(url);
+    if (youtubeId) {
+      return {
+        type: "iframe",
+        src: `https://www.youtube-nocookie.com/embed/${encodeURIComponent(youtubeId)}?autoplay=1&rel=0`,
+      };
+    }
+
+    if (isDirectVideoUrl(url)) return { type: "video", src: url };
+    throw new Error("Для этой ссылки нет встроенного плеера");
+  }
+
+  function videoToggleForPanel(panel) {
+    return (
+      $$("[data-video-toggle]").find(
+        (button) => button.getAttribute("aria-controls") === panel.id
+      ) || null
+    );
+  }
+
+  function pauseVideoInPanel(panel) {
+    $$("video", panel).forEach((video) => video.pause());
+    const frames = $$("iframe", panel);
+    if (!frames.length) return;
+
+    // An iframe cannot be paused from the parent page, so remove it and
+    // recreate the player on the next open.
+    frames.forEach((frame) => frame.remove());
+    panel.dataset.videoState = "";
+    panel.dataset.videoToken = "";
+    const body = $("[data-video-body]", panel);
+    if (body) body.replaceChildren();
+  }
+
+  function renderVideoError(panel, message) {
+    panel.dataset.videoState = "error";
+    const body = $("[data-video-body]", panel);
+    if (!body) return;
+    body.innerHTML = `
+      <div class="video-player__stage">
+        <div class="video-player__state video-player__state--error">
+          <span>${escapeHtml(message)}</span>
+          <button class="video-player__retry" type="button" data-video-retry>Повторить</button>
+        </div>
+      </div>
+      ${videoMetaTemplate(panel.dataset.videoUrl || "")}`;
+  }
+
+  function playVideoInPanel(panel) {
+    const video = $("video", panel);
+    if (!video) return;
+    const toggle = videoToggleForPanel(panel);
+    if (!toggle || toggle.getAttribute("aria-expanded") !== "true") return;
+
+    if (video.ended) video.currentTime = 0;
+    const attempt = video.play();
+    if (attempt && typeof attempt.catch === "function") {
+      attempt.catch(() => {
+        if (toggle.getAttribute("aria-expanded") !== "true") return;
+        const hint = $(".video-player__hint", panel);
+        if (hint) hint.textContent = "Нажмите ▶ на плеере, чтобы включить звук";
+      });
+    }
+  }
+
+  async function ensureVideoLoaded(panel, toggle) {
+    const body = $("[data-video-body]", panel);
+    if (!body) return;
+    const url = panel.dataset.videoUrl || "";
+    if (!url) {
+      renderVideoError(panel, "Ссылка на видео не указана.");
+      return;
+    }
+    if (panel.dataset.videoState === "loading") return;
+    if (panel.dataset.videoState === "ready") {
+      playVideoInPanel(panel);
+      return;
+    }
+
+    const token = String(++videoLoadSeq);
+    panel.dataset.videoToken = token;
+    panel.dataset.videoState = "loading";
+    body.innerHTML = `
+      <div class="video-player__stage" data-video-stage>
+        <div class="video-player__state">Загружаем видеообзор…</div>
+      </div>
+      ${videoMetaTemplate(url)}`;
+
+    try {
+      const source = await resolveVideoSource(url);
+      if (panel.dataset.videoToken !== token) return;
+      const stage = $("[data-video-stage]", body);
+      if (!stage) return;
+      stage.replaceChildren();
+
+      if (source.type === "video") {
+        const video = document.createElement("video");
+        video.className = "video-player__media";
+        video.controls = true;
+        video.autoplay = true;
+        video.playsInline = true;
+        video.preload = "metadata";
+        video.src = source.src;
+        if (source.poster) video.poster = source.poster;
+        video.setAttribute("aria-label", `Видеообзор: ${panel.dataset.videoTitle || "товар"}`);
+        video.addEventListener("error", () => {
+          if (panel.dataset.videoState !== "ready") return;
+          renderVideoError(
+            panel,
+            "Плеер не смог воспроизвести это видео. Откройте его по кнопке ниже."
+          );
+        });
+        stage.appendChild(video);
+        panel.dataset.videoState = "ready";
+        playVideoInPanel(panel);
+      } else {
+        const frame = document.createElement("iframe");
+        frame.className = "video-player__media";
+        frame.src = source.src;
+        frame.title = `Видеообзор: ${panel.dataset.videoTitle || "товар"}`;
+        frame.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
+        frame.allowFullscreen = true;
+        frame.loading = "lazy";
+        stage.appendChild(frame);
+        panel.dataset.videoState = "ready";
+      }
+    } catch (error) {
+      if (panel.dataset.videoToken !== token) return;
+      console.warn("Не удалось подготовить видеообзор:", error);
+      renderVideoError(panel, "Не удалось загрузить видео. Откройте его по кнопке ниже.");
+    }
+  }
+
+  function closeAllVideoPanels(exceptButton = null) {
+    $$("[data-video-toggle]").forEach((button) => {
+      if (button === exceptButton || button.getAttribute("aria-expanded") !== "true") return;
+      const panel = document.getElementById(button.getAttribute("aria-controls") || "");
+      if (panel) setVideoPanelOpen(button, panel, false);
+    });
+  }
+
+  function setVideoPanelOpen(button, panel, open) {
+    if (open) {
+      closeAllVideoPanels(button);
+      panel.hidden = false;
+      panel.classList.remove("is-open");
+      // Force a reflow so the grid-row transition replays on every open.
+      void panel.offsetWidth;
+      panel.classList.add("is-open");
+      button.setAttribute("aria-expanded", "true");
+      if (panel.dataset.videoUrl) ensureVideoLoaded(panel, button);
+      return;
+    }
+
+    panel.classList.remove("is-open");
+    button.setAttribute("aria-expanded", "false");
+    pauseVideoInPanel(panel);
+    if (reduceMotion.matches) {
+      panel.hidden = true;
+      return;
+    }
+    const closeToken = String(++videoCloseSeq);
+    panel.dataset.closeToken = closeToken;
+    window.setTimeout(() => {
+      if (panel.dataset.closeToken === closeToken && button.getAttribute("aria-expanded") !== "true") {
+        panel.hidden = true;
+      }
+    }, 340);
+  }
+
+  function toggleVideoPanel(button) {
+    const panel = document.getElementById(button.getAttribute("aria-controls") || "");
+    if (!panel) return;
+    const isOpen = button.getAttribute("aria-expanded") === "true";
+    setVideoPanelOpen(button, panel, !isOpen);
+  }
+
+  function resetProductModalVideo(url, title) {
+    if (!productModalVideo) return;
+    const panel = document.getElementById(productModalVideo.getAttribute("aria-controls") || "");
+    if (!panel) return;
+    if (productModalVideo.getAttribute("aria-expanded") === "true") {
+      setVideoPanelOpen(productModalVideo, panel, false);
+    }
+    panel.classList.remove("is-open");
+    panel.hidden = true;
+    panel.dataset.videoState = "";
+    panel.dataset.videoToken = "";
+    panel.dataset.videoUrl = url || "";
+    panel.dataset.videoTitle = title || "Видеообзор товара";
+    const body = $("[data-video-body]", panel);
+    if (body) body.replaceChildren();
+    productModalVideo.hidden = !url;
+  }
+
+  document.addEventListener("click", (event) => {
+    const toggle = event.target.closest("[data-video-toggle]");
+    if (toggle) {
+      event.preventDefault();
+      toggleVideoPanel(toggle);
+      return;
+    }
+    const retry = event.target.closest("[data-video-retry]");
+    if (!retry) return;
+    const panel = retry.closest("[data-video-panel]");
+    if (!panel) return;
+    panel.dataset.videoState = "";
+    panel.dataset.videoToken = "";
+    ensureVideoLoaded(panel, videoToggleForPanel(panel));
+  });
+
   function cardTemplate(item) {
     const title = item.title || `Позиция ${item.id}`;
     const priceText = itemPriceText(item);
     const condition = item.condition || "Новое";
     const badgeClass = condition === "Б/у" ? "lot__badge--used" : "lot__badge--new";
     const image = item.image || PLACEHOLDER_IMAGE;
-    const video = item.videoUrl
-      ? `<a class="lot__video" href="${escapeHtml(item.videoUrl)}" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">▶</span> Видеообзор</a>`
-      : "";
 
     return `
       <article class="lot">
@@ -704,9 +1045,10 @@ const TELEGRAM_CONFIG = {
           </div>
           <div class="lot__actions">
             <button class="lot__cta" type="button" data-modal-open aria-haspopup="dialog" aria-controls="request-modal" data-product="${escapeHtml(title)}" data-code="АРТ. ${escapeHtml(item.oem || "—")}" data-price="${escapeHtml(priceText)}" data-modal-title="Запросить счёт / наличие">Запросить счёт / наличие <svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></button>
-            ${video}
+            ${videoToggleTemplate(item)}
           </div>
         </div>
+        ${videoPanelTemplate(item)}
       </article>`;
   }
 
@@ -758,7 +1100,7 @@ const TELEGRAM_CONFIG = {
       catalogStatus.textContent = "Загружаем каталог…";
     }
     try {
-      const response = await fetch(CATALOG_URL, { cache: "no-store" });
+      const response = await fetchWithTimeout(CATALOG_URL, { cache: "no-store" }, 15000);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
       if (!Array.isArray(data)) throw new Error("Неожиданный формат каталога");
@@ -971,15 +1313,7 @@ const TELEGRAM_CONFIG = {
       });
     }
 
-    if (productModalVideo) {
-      if (product.videoUrl) {
-        productModalVideo.href = product.videoUrl;
-        productModalVideo.hidden = false;
-      } else {
-        productModalVideo.hidden = true;
-        productModalVideo.removeAttribute("href");
-      }
-    }
+    resetProductModalVideo(product.videoUrl || "", product.title);
 
     if (productModalRequest) {
       productModalRequest.dataset.product = product.title;
@@ -1056,6 +1390,7 @@ const TELEGRAM_CONFIG = {
 
     productModal.addEventListener("close", () => {
       syncModalOpenState();
+      resetProductModalVideo("", "");
       currentProduct = null;
     });
 

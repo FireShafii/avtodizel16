@@ -1571,19 +1571,192 @@ button:disabled {
   align-items: center;
   gap: 6px;
   align-self: flex-start;
-  min-height: 40px;
+  min-height: 44px;
   padding: 6px 2px;
+  border: 0;
+  background: transparent;
   color: var(--blue);
   font-family: var(--font-sans);
   font-size: 12.5px;
   font-weight: 600;
   line-height: 1.3;
+  text-align: left;
   text-decoration: none;
+  cursor: pointer;
 }
 
 .lot__video:hover {
   color: var(--blue-hover);
   text-decoration: underline;
+}
+
+.video-chevron {
+  width: 14px;
+  height: 14px;
+  margin-left: 2px;
+  transition: transform 0.24s var(--ease);
+}
+
+.lot__video[aria-expanded="true"] .video-chevron,
+.product-modal__video[aria-expanded="true"] .video-chevron {
+  transform: rotate(180deg);
+}
+
+/* Inline video accordion */
+.video-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.34s var(--ease);
+}
+
+.video-collapse[hidden] {
+  display: none;
+}
+
+.video-collapse.is-open {
+  grid-template-rows: 1fr;
+}
+
+.video-collapse__inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.lot > .video-collapse {
+  border-top: 1px solid var(--line);
+  background: var(--ink);
+}
+
+.video-player {
+  padding: 12px;
+  background: var(--ink);
+}
+
+.video-player__stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: #000;
+}
+
+.video-player__media {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #000;
+  object-fit: contain;
+}
+
+.video-player__state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 18px;
+  background: var(--ink-3);
+  color: #D7DEE8;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.5;
+  letter-spacing: 0.06em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.video-player__state--error {
+  color: #FFD3C4;
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
+
+.video-player__retry {
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 0;
+  background: transparent;
+  color: #fff;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background-color 0.16s var(--ease), border-color 0.16s var(--ease);
+}
+
+.video-player__retry:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: #fff;
+}
+
+.video-player__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 10px;
+  padding: 0 2px 0;
+}
+
+.video-player__hint {
+  color: var(--muted-dark);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.video-player__fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid var(--orange-cta);
+  background: var(--orange-cta);
+  color: #fff;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-decoration: none;
+  transition: background-color 0.16s var(--ease), border-color 0.16s var(--ease), color 0.16s var(--ease);
+}
+
+.video-player__fallback:hover {
+  border-color: var(--orange-cta-hover);
+  background: var(--orange-cta-hover);
+  color: #fff;
+}
+
+.video-player__fallback .icon {
+  width: 14px;
+  height: 14px;
+  transition: transform 0.18s var(--ease);
+}
+
+.video-player__fallback:hover .icon {
+  transform: translateX(3px);
+}
+
+.video-collapse--modal {
+  margin-top: 12px;
+  border: 1px solid var(--ink);
+  background: var(--ink);
 }
 
 .catalog-empty {
@@ -3370,15 +3543,24 @@ button:disabled {
   min-height: 44px;
   padding: 8px 12px;
   border: 1px solid var(--blue);
+  border-radius: 0;
+  background: transparent;
   color: var(--blue);
+  font-family: var(--font-sans);
   font-size: 12px;
   font-weight: 700;
   line-height: 1.3;
   text-decoration: none;
+  cursor: pointer;
   transition: background-color 0.16s var(--ease), color 0.16s var(--ease);
 }
 
 .product-modal__video:hover {
+  background: var(--blue);
+  color: #fff;
+}
+
+.product-modal__video[aria-expanded="true"] {
   background: var(--blue);
   color: #fff;
 }
@@ -3909,6 +4091,19 @@ button:disabled {
 
   .lot__price-now {
     font-size: 23px;
+  }
+
+  .video-player {
+    padding: 10px;
+  }
+
+  .video-player__meta {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .video-player__fallback {
+    width: 100%;
   }
 
   .catalog-foot {
