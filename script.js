@@ -79,7 +79,7 @@ const TELEGRAM_CONFIG = {
       timeStyle: "short",
       timeZone: "Europe/Moscow",
     }).format(new Date());
-    lines.push("", `<i>Сайт fireshafii.github.io · ${escapeHtml(sentAt)} МСК</i>`);
+    lines.push("", `<i>Сайт avtodizel16.ru · ${escapeHtml(sentAt)} МСК</i>`);
     return lines.join("\n");
   }
 
