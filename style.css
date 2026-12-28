@@ -1109,6 +1109,7 @@ button:disabled {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 20px;
+  align-items: start;
 }
 
 .lot {
@@ -1125,26 +1126,21 @@ button:disabled {
   border-color: var(--line-strong);
 }
 
-.lot--a {
-  grid-column: span 7;
-}
-
-.lot--b {
-  grid-column: span 5;
-}
-
+.lot--a,
+.lot--b,
 .lot--c,
 .lot--d,
 .lot--e,
 .lot--f,
 .lot--g,
-.lot--h {
+.lot--h,
+.lot--i,
+.lot--j {
   grid-column: span 4;
 }
 
-.lot--i,
 .lot--j {
-  grid-column: span 6;
+  grid-column: 5 / span 4;
 }
 
 .lot--stack {
@@ -1243,7 +1239,7 @@ button:disabled {
   flex-direction: column;
   flex: 1;
   min-width: 0;
-  padding: 17px 20px 18px;
+  padding: 16px 18px 17px;
 }
 
 .lot__meta {
@@ -1307,22 +1303,6 @@ button:disabled {
   line-height: 1.4;
   letter-spacing: 0;
   white-space: normal;
-}
-
-.lot--a .lot__title {
-  font-size: clamp(22px, 1.85vw, 26px);
-}
-
-.lot--f .lot__title,
-.lot--g .lot__title,
-.lot--e .lot__title {
-  font-size: 20px;
-}
-
-.lot--h .lot__title,
-.lot--i .lot__title,
-.lot--j .lot__title {
-  font-size: 17px;
 }
 
 .lot__desc {
@@ -1452,7 +1432,7 @@ button:disabled {
 .lot__price-now {
   color: var(--ink);
   font-family: var(--font-mono);
-  font-size: clamp(20px, 1.65vw, 25px);
+  font-size: clamp(19px, 1.5vw, 23px);
   font-weight: 700;
   line-height: 1.15;
   letter-spacing: -0.045em;
@@ -3398,7 +3378,7 @@ button:disabled {
   .lot__media {
     width: 100%;
     min-height: 0;
-    aspect-ratio: 1 / 1;
+    aspect-ratio: 4 / 3;
   }
 
   .lot__media img {
@@ -3410,15 +3390,8 @@ button:disabled {
     padding: 16px 16px 17px;
   }
 
-  .lot__title,
-  .lot--g .lot__title,
-  .lot--h .lot__title {
+  .lot__title {
     font-size: 20px;
-  }
-
-  .lot--a .lot__title,
-  .lot--f .lot__title {
-    font-size: 22px;
   }
 
   .lot__specs {
@@ -3435,7 +3408,18 @@ button:disabled {
   }
 }
 
-/* Narrow desktop: keep the bento grid but give card copy a little more room. */
+/* Small laptops and landscape tablets: keep the compact three-card row. */
+@media (min-width: 1001px) and (max-width: 1100px) {
+  .catalog-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .lot--j {
+    grid-column: 2;
+  }
+}
+
+/* Narrow desktop: give card copy a little more room. */
 @media (min-width: 1101px) and (max-width: 1239px) {
   .lot__body {
     padding: 15px 16px 16px;
@@ -3447,16 +3431,6 @@ button:disabled {
 
   .lot--compact .lot__title span {
     white-space: normal;
-  }
-
-  .lot--a .lot__title,
-  .lot--f .lot__title {
-    font-size: 22px;
-  }
-
-  .lot--g .lot__title,
-  .lot--h .lot__title {
-    font-size: 19px;
   }
 
   .lot__cta {
@@ -3809,30 +3783,12 @@ button:disabled {
     aspect-ratio: 4 / 3;
   }
 
-  .lot--a .lot__media,
-  .lot--b .lot__media,
-  .lot--d .lot__media,
-  .lot--e .lot__media,
-  .lot--f .lot__media,
-  .lot--h .lot__media,
-  .lot--i .lot__media,
-  .lot--j .lot__media {
-    aspect-ratio: 1 / 0.92;
-  }
-
   .lot__body {
     padding: 15px 15px 16px;
   }
 
-  .lot__title,
-  .lot--g .lot__title,
-  .lot--h .lot__title {
+  .lot__title {
     font-size: 20px;
-  }
-
-  .lot--a .lot__title,
-  .lot--f .lot__title {
-    font-size: 22px;
   }
 
   .lot__price-now {
